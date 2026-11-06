@@ -42,18 +42,41 @@ def test_push_endpoint():
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
+import time
+import requests
+
+def keep_alive_worker():
+    """Pings Render's public URL every 5 minutes (300s) to guarantee Render never sleeps."""
+    render_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ebay-sniper-t2f8.onrender.com").rstrip("/")
+    ping_url = f"{render_url}/"
+    time.sleep(30)
+    print(f"🔄 Self-Keep-Alive daemon started targeting {ping_url}")
+    while True:
+        try:
+            r = requests.get(ping_url, timeout=20)
+            print(f"💓 Keep-Alive ping: {r.status_code}")
+        except Exception as e:
+            print(f"⚠️ Keep-Alive ping error: {e}")
+        time.sleep(300)
+
 def run_bot_in_background():
     print("Starting background sniper bot on Render Free Tier...")
-    try:
-        sniper.start_sniper_bot()
-    except Exception as e:
-        print(f"Background bot error: {e}")
+    while True:
+        try:
+            sniper.start_sniper_bot()
+        except Exception as e:
+            print(f"Background bot error: {e}. Restarting in 10s...")
+            time.sleep(10)
 
 if __name__ == "__main__":
     # 1. Start your actual eBay Sniper Bot in a background thread
     bot_thread = threading.Thread(target=run_bot_in_background, daemon=True)
     bot_thread.start()
     
-    # 2. Start the web server on Render's required port to keep it online for FREE
+    # 2. Start internal self-ping daemon to keep Render awake 24/7
+    keep_alive_thread = threading.Thread(target=keep_alive_worker, daemon=True)
+    keep_alive_thread.start()
+    
+    # 3. Start the web server on Render's required port to keep it online for FREE
     port = int(os.environ.get("PORT", 8080))
     uvicorn.run(app, host="0.0.0.0", port=port)

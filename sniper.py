@@ -35,6 +35,28 @@ app = FastAPI()
 def health_check():
     return {"status": "Sniper Bot is alive and hunting!"}
 
+@app.get("/ping")
+def ping():
+    return "pong"
+
+def keep_alive_worker():
+    """Pings Render's public URL every 5 minutes (300s) to guarantee Render never sleeps."""
+    render_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ebay-sniper-t2f8.onrender.com").rstrip("/")
+    ping_url = f"{render_url}/"
+    time.sleep(30)  # Initial wait while server boots up
+    print(f"🔄 Self-Keep-Alive daemon started targeting {ping_url}")
+    
+    while True:
+        try:
+            r = requests.get(ping_url, timeout=20)
+            if r.ok:
+                print(f"💓 Keep-Alive self-ping OK: status {r.status_code}")
+            else:
+                print(f"⚠️ Keep-Alive self-ping returned status {r.status_code}")
+        except Exception as e:
+            print(f"⚠️ Keep-Alive self-ping error: {e}")
+        time.sleep(300)  # Ping every 5 minutes (well under Render's 15-minute sleep threshold)
+
 def run_server():
     port = int(os.environ.get("PORT", 8080))
     uvicorn.run(app, host="0.0.0.0", port=port)
@@ -852,12 +874,22 @@ def start_sniper_bot():
             time.sleep(get_smart_delay())
 
 if __name__ == "__main__":
-    # Start web server in background thread so Render keeps this script alive
+    # 1. Start web server in background thread so Render receives incoming traffic
     server_thread = threading.Thread(target=run_server, daemon=True)
     server_thread.start()
     
-    try:
-        start_sniper_bot()
-    except KeyboardInterrupt:
-        print("\nSniper Bot Terminated.")
-        sys.exit(0)
+    # 2. Start internal self-ping daemon so Render NEVER goes to sleep
+    keep_alive_thread = threading.Thread(target=keep_alive_worker, daemon=True)
+    keep_alive_thread.start()
+    
+    # 3. Auto-restart loop: if any unhandled error occurs, restart in 10s instead of exiting
+    while True:
+        try:
+            start_sniper_bot()
+        except KeyboardInterrupt:
+            print("\nSniper Bot Terminated by User.")
+            sys.exit(0)
+        except Exception as e:
+            print(f"❌ CRITICAL ERROR in Sniper loop: {e}")
+            print("🔁 Automatically restarting Sniper Bot in 10 seconds...")
+            time.sleep(10)

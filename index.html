@@ -721,6 +721,11 @@
             }
         }
 
+        // Keep Render awake while the dashboard is open (every 5 minutes)
+        setInterval(() => {
+            fetch('https://ebay-sniper-t2f8.onrender.com/').catch(() => {});
+        }, 300000);
+
         function switchTab(tab) {
             activeTab = tab;
             document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
