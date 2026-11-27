@@ -318,33 +318,62 @@ def _sanitize_ig_text(text):
     cleaned = re.sub(r'\bUSD\s*\d[\d,]*(?:\.\d{1,2})?', '', cleaned, flags=re.IGNORECASE)
     return re.sub(r'\s{2,}', ' ', cleaned).strip()
 
-def _create_reel_mp4(image_url, out_path):
-    """Downloads watch image and converts it into a 5-second MP4 video for Instagram Reels."""
+def _create_reel_mp4(image_urls, out_path):
+    """Downloads watch images and creates a full-screen 9:16 (1080x1920) slideshow MP4 for Instagram Reels."""
     import subprocess
     import imageio_ffmpeg
-    from PIL import Image
+    from PIL import Image, ImageFilter
     import io
 
-    img_res = requests.get(image_url, timeout=15)
-    img_res.raise_for_status()
-    img = Image.open(io.BytesIO(img_res.content)).convert("RGB")
-    # Pad/fit to 1080x1080 even dimensions for H.264
-    img.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGB", (1080, 1080), (15, 15, 15))
-    canvas.paste(img, ((1080 - img.width) // 2, (1080 - img.height) // 2))
+    if isinstance(image_urls, str):
+        image_urls = [image_urls]
 
-    tmp_jpg = out_path.replace(".mp4", ".jpg")
-    canvas.save(tmp_jpg, "JPEG", quality=92)
+    frame_paths = []
+    for idx, img_url in enumerate(image_urls[:8]):
+        try:
+            img_res = requests.get(img_url, timeout=15)
+            img_res.raise_for_status()
+            img = Image.open(io.BytesIO(img_res.content)).convert("RGB")
+
+            # Blurred full-screen 1080x1920 background
+            bg = img.copy()
+            bg_ratio = max(1080 / bg.width, 1920 / bg.height)
+            bg = bg.resize((int(bg.width * bg_ratio), int(bg.height * bg_ratio)), Image.Resampling.LANCZOS)
+            left = (bg.width - 1080) // 2
+            top = (bg.height - 1920) // 2
+            bg = bg.crop((left, top, left + 1080, top + 1920)).filter(ImageFilter.GaussianBlur(radius=28))
+
+            # Scale foreground watch up to fill 1080px width cleanly
+            fg_ratio = min(1080 / img.width, 1600 / img.height)
+            fg = img.resize((int(img.width * fg_ratio), int(img.height * fg_ratio)), Image.Resampling.LANCZOS)
+            bg.paste(fg, ((1080 - fg.width) // 2, (1920 - fg.height) // 2))
+
+            frame_path = out_path.replace(".mp4", f"_f{idx}.jpg")
+            bg.save(frame_path, "JPEG", quality=92)
+            frame_paths.append(frame_path)
+        except Exception:
+            continue
+
+    if not frame_paths:
+        raise RuntimeError("No valid images downloaded for Reel")
 
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    concat_file = out_path.replace(".mp4", "_concat.txt")
+    with open(concat_file, "w", encoding="utf-8") as cf:
+        for fp in frame_paths:
+            cf.write(f"file '{fp}'\n")
+            cf.write("duration 2.5\n")
+        cf.write(f"file '{frame_paths[-1]}'\n")
+
     cmd = [
-        ffmpeg_exe, "-y", "-loop", "1", "-i", tmp_jpg,
-        "-t", "5", "-vf", "scale=1080:1080,format=yuv420p",
+        ffmpeg_exe, "-y", "-f", "concat", "-safe", "0", "-i", concat_file,
+        "-vf", "scale=1080:1920,format=yuv420p",
         "-c:v", "libx264", "-r", "24", "-movflags", "+faststart", out_path
     ]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-    if os.path.exists(tmp_jpg):
-        os.remove(tmp_jpg)
+    for fp in frame_paths + [concat_file]:
+        if os.path.exists(fp):
+            os.remove(fp)
 
 def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc="", extra_images=None):
     """Posts selected vintage watch listings to Instagram (Carousel/Photo + Reel) with price & link hidden."""
@@ -447,7 +476,7 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
         reel_filename = f"reel_{int(now)}.mp4"
         reel_path = os.path.join("/tmp" if os.name != "nt" else os.getcwd(), reel_filename)
         try:
-            _create_reel_mp4(image_url, reel_path)
+            _create_reel_mp4(all_images, reel_path)
             video_url = f"{render_url}/reel/{reel_filename}"
             rc_res = requests.post(
                 f"https://graph.facebook.com/v21.0/{ig_id}/media",
