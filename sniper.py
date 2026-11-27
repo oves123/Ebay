@@ -39,6 +39,16 @@ def health_check():
 def ping():
     return "pong"
 
+@app.get("/reel/{filename}")
+def serve_reel_video(filename: str):
+    """Serves temporary generated Reel MP4 files for Instagram Graph API."""
+    from fastapi.responses import FileResponse
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join("/tmp" if os.name != "nt" else os.getcwd(), safe_name)
+    if os.path.exists(file_path):
+        return FileResponse(file_path, media_type="video/mp4")
+    return {"error": "Not found"}
+
 def keep_alive_worker():
     """Pings Render's public URL every 5 minutes (300s) to guarantee Render never sleeps."""
     render_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ebay-sniper-t2f8.onrender.com").rstrip("/")
@@ -299,8 +309,45 @@ _ig_last_post_time = 0.0
 _ig_daily_count = 0
 _ig_daily_date = ""
 
-def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand=""):
-    """Posts selected vintage watch listings to Instagram with price hidden and spam protection."""
+def _sanitize_ig_text(text):
+    """Removes prices ($123, USD 123) and eBay/web links from text."""
+    if not text:
+        return ""
+    cleaned = re.sub(r'https?://\S+', '', text)
+    cleaned = re.sub(r'\$\s*\d[\d,]*(?:\.\d{1,2})?', '', cleaned)
+    cleaned = re.sub(r'\bUSD\s*\d[\d,]*(?:\.\d{1,2})?', '', cleaned, flags=re.IGNORECASE)
+    return re.sub(r'\s{2,}', ' ', cleaned).strip()
+
+def _create_reel_mp4(image_url, out_path):
+    """Downloads watch image and converts it into a 5-second MP4 video for Instagram Reels."""
+    import subprocess
+    import imageio_ffmpeg
+    from PIL import Image
+    import io
+
+    img_res = requests.get(image_url, timeout=15)
+    img_res.raise_for_status()
+    img = Image.open(io.BytesIO(img_res.content)).convert("RGB")
+    # Pad/fit to 1080x1080 even dimensions for H.264
+    img.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", (1080, 1080), (15, 15, 15))
+    canvas.paste(img, ((1080 - img.width) // 2, (1080 - img.height) // 2))
+
+    tmp_jpg = out_path.replace(".mp4", ".jpg")
+    canvas.save(tmp_jpg, "JPEG", quality=92)
+
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe, "-y", "-loop", "1", "-i", tmp_jpg,
+        "-t", "5", "-vf", "scale=1080:1080,format=yuv420p",
+        "-c:v", "libx264", "-r", "24", "-movflags", "+faststart", out_path
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    if os.path.exists(tmp_jpg):
+        os.remove(tmp_jpg)
+
+def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc=""):
+    """Posts selected vintage watch listings to Instagram (Photo + Reel) with price & link hidden."""
     global _ig_last_post_time, _ig_daily_count, _ig_daily_date
 
     ig_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "").strip().strip('"').strip("'")
@@ -327,11 +374,15 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
     if now - _ig_last_post_time < IG_COOLDOWN_SECONDS:
         return "Skipped (IG cooldown active)"
 
-    # Strip price-drop/alert prefixes from title for a clean boutique look
-    clean_title = re.sub(r'^\[.*?\]\s*', '', title).strip()
+    clean_title = _sanitize_ig_text(re.sub(r'^\[.*?\]\s*', '', title).strip())
+    clean_desc = _sanitize_ig_text(short_desc)
     clean_health = re.sub(r'\033\[[0-9;]*m', '', health_str or '').strip()
 
     caption_lines = [f"⌚ {clean_title}"]
+    if clean_desc:
+        caption_lines.append("")
+        caption_lines.append(clean_desc[:400])
+    caption_lines.append("")
     if condition and condition != "Unknown":
         caption_lines.append(f"Condition: {condition}")
     if clean_health:
@@ -344,34 +395,67 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
     caption_lines.append("#vintagewatch #vintagewatches #swisswatch #watchcollector #horology #timesquaretrading")
     caption = "\n".join(caption_lines)
 
+    posted_any = False
     try:
-        # Step 1: Create media container
+        # 1. PHOTO POST
         c_res = requests.post(
             f"https://graph.facebook.com/v21.0/{ig_id}/media",
             data={"image_url": image_url, "caption": caption, "access_token": ig_token},
             timeout=20
         )
         c_data = c_res.json()
-        creation_id = c_data.get("id")
-        if not creation_id:
-            print(f"⚠️ IG Container Error: {c_data}")
-            return f"IG Container Error"
+        if c_data.get("id"):
+            p_res = requests.post(
+                f"https://graph.facebook.com/v21.0/{ig_id}/media_publish",
+                data={"creation_id": c_data["id"], "access_token": ig_token},
+                timeout=20
+            )
+            if p_res.json().get("id"):
+                posted_any = True
+                print(f"📸 IG Photo Posted (@time_square_trading): {clean_title[:45]}")
+        else:
+            print(f"⚠️ IG Photo Container Error: {c_data}")
 
-        # Step 2: Publish media container
-        p_res = requests.post(
-            f"https://graph.facebook.com/v21.0/{ig_id}/media_publish",
-            data={"creation_id": creation_id, "access_token": ig_token},
-            timeout=20
-        )
-        p_data = p_res.json()
-        if p_data.get("id"):
+        # 2. REEL POST (5s MP4 generated from watch image)
+        render_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ebay-sniper-t2f8.onrender.com").rstrip("/")
+        reel_filename = f"reel_{int(now)}.mp4"
+        reel_path = os.path.join("/tmp" if os.name != "nt" else os.getcwd(), reel_filename)
+        try:
+            _create_reel_mp4(image_url, reel_path)
+            video_url = f"{render_url}/reel/{reel_filename}"
+            rc_res = requests.post(
+                f"https://graph.facebook.com/v21.0/{ig_id}/media",
+                data={"media_type": "REELS", "video_url": video_url, "caption": caption, "access_token": ig_token},
+                timeout=25
+            )
+            rc_id = rc_res.json().get("id")
+            if rc_id:
+                for _ in range(12):
+                    time.sleep(5)
+                    st = requests.get(f"https://graph.facebook.com/v21.0/{rc_id}?fields=status_code&access_token={ig_token}", timeout=10).json()
+                    if st.get("status_code") == "FINISHED":
+                        rp_res = requests.post(
+                            f"https://graph.facebook.com/v21.0/{ig_id}/media_publish",
+                            data={"creation_id": rc_id, "access_token": ig_token},
+                            timeout=20
+                        )
+                        if rp_res.json().get("id"):
+                            posted_any = True
+                            print(f"🎬 IG Reel Posted (@time_square_trading): {clean_title[:45]}")
+                        break
+                    elif st.get("status_code") == "ERROR":
+                        break
+        except Exception as re_err:
+            print(f"⚠️ IG Reel error: {re_err}")
+        finally:
+            if os.path.exists(reel_path):
+                os.remove(reel_path)
+
+        if posted_any:
             _ig_last_post_time = now
             _ig_daily_count += 1
-            print(f"📸 Posted to Instagram (@time_square_trading): {clean_title[:50]} (ID: {p_data['id']})")
-            return f"Posted ({p_data['id']})"
-        else:
-            print(f"⚠️ IG Publish Error: {p_data}")
-            return "IG Publish Error"
+            return "Posted Photo & Reel"
+        return "IG Post Failed"
     except Exception as e:
         print(f"⚠️ Instagram post error: {e}")
         return f"IG Error: {e}"
@@ -924,7 +1008,8 @@ def start_sniper_bot():
                                 image_url=image_url,
                                 health_str=health_str,
                                 options_str=options_str,
-                                brand=triggered_brand
+                                brand=triggered_brand,
+                                short_desc=short_desc
                             )
                         except Exception as ige:
                             print(f"IG Trigger Error: {ige}")

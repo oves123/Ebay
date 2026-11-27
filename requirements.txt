@@ -4,3 +4,6 @@ requests
 python-dotenv
 firebase-admin
 -e ./ebay-mcp
+
+Pillow
+imageio-ffmpeg
