@@ -385,10 +385,6 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
     caption_lines.append("")
     if condition and condition != "Unknown":
         caption_lines.append(f"Condition: {condition}")
-    if clean_health:
-        caption_lines.append(f"Status: {clean_health}")
-    if options_str:
-        caption_lines.append(f"Format: {options_str}")
     caption_lines.append("")
     caption_lines.append("📩 DM for price & details!")
     caption_lines.append("")
