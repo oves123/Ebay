@@ -286,6 +286,97 @@ def send_mobile_push(title, price_usd, url, image_url=None, time_listed="Just no
         return f"Send error: {e}"
 
 # -------------------------------------------------------------------------
+# INSTAGRAM AUTO-POSTER (PRICE HIDDEN, VINTAGE BRANDS ONLY)
+# -------------------------------------------------------------------------
+IG_TARGET_BRANDS = {
+    "omega", "longines", "zodiac", "hamilton", "bulova", "tissot",
+    "wittnauer", "universal geneve", "mido", "girard-perregaux", "enicar",
+    "rolex", "tudor", "cartier", "patek", "zenith"
+}
+IG_COOLDOWN_SECONDS = 45 * 60  # 45 minutes between posts
+IG_MAX_POSTS_PER_DAY = 12
+_ig_last_post_time = 0.0
+_ig_daily_count = 0
+_ig_daily_date = ""
+
+def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand=""):
+    """Posts selected vintage watch listings to Instagram with price hidden and spam protection."""
+    global _ig_last_post_time, _ig_daily_count, _ig_daily_date
+
+    ig_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "").strip().strip('"').strip("'")
+    ig_token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip().strip('"').strip("'")
+    if not ig_id or not ig_token or not image_url:
+        return "Skipped (no IG config or image)"
+
+    # Only post vintage/collector brands
+    brand_lower = (brand or "").lower()
+    title_lower = (title or "").lower()
+    if brand_lower not in IG_TARGET_BRANDS and not any(b in title_lower for b in IG_TARGET_BRANDS):
+        return "Skipped (not in IG vintage brand list)"
+
+    # Reset daily counter at midnight UTC
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _ig_daily_date != today_str:
+        _ig_daily_date = today_str
+        _ig_daily_count = 0
+
+    if _ig_daily_count >= IG_MAX_POSTS_PER_DAY:
+        return "Skipped (daily IG cap reached)"
+
+    now = time.time()
+    if now - _ig_last_post_time < IG_COOLDOWN_SECONDS:
+        return "Skipped (IG cooldown active)"
+
+    # Strip price-drop/alert prefixes from title for a clean boutique look
+    clean_title = re.sub(r'^\[.*?\]\s*', '', title).strip()
+    clean_health = re.sub(r'\033\[[0-9;]*m', '', health_str or '').strip()
+
+    caption_lines = [f"⌚ {clean_title}"]
+    if condition and condition != "Unknown":
+        caption_lines.append(f"Condition: {condition}")
+    if clean_health:
+        caption_lines.append(f"Status: {clean_health}")
+    if options_str:
+        caption_lines.append(f"Format: {options_str}")
+    caption_lines.append("")
+    caption_lines.append("📩 DM for price & details!")
+    caption_lines.append("")
+    caption_lines.append("#vintagewatch #vintagewatches #swisswatch #watchcollector #horology #timesquaretrading")
+    caption = "\n".join(caption_lines)
+
+    try:
+        # Step 1: Create media container
+        c_res = requests.post(
+            f"https://graph.facebook.com/v21.0/{ig_id}/media",
+            data={"image_url": image_url, "caption": caption, "access_token": ig_token},
+            timeout=20
+        )
+        c_data = c_res.json()
+        creation_id = c_data.get("id")
+        if not creation_id:
+            print(f"⚠️ IG Container Error: {c_data}")
+            return f"IG Container Error"
+
+        # Step 2: Publish media container
+        p_res = requests.post(
+            f"https://graph.facebook.com/v21.0/{ig_id}/media_publish",
+            data={"creation_id": creation_id, "access_token": ig_token},
+            timeout=20
+        )
+        p_data = p_res.json()
+        if p_data.get("id"):
+            _ig_last_post_time = now
+            _ig_daily_count += 1
+            print(f"📸 Posted to Instagram (@time_square_trading): {clean_title[:50]} (ID: {p_data['id']})")
+            return f"Posted ({p_data['id']})"
+        else:
+            print(f"⚠️ IG Publish Error: {p_data}")
+            return "IG Publish Error"
+    except Exception as e:
+        print(f"⚠️ Instagram post error: {e}")
+        return f"IG Error: {e}"
+
+# -------------------------------------------------------------------------
 # CONFIGURATION V5 - BOOLEAN GROUPED QUERIES (7x FASTER SCANNING)
 # -------------------------------------------------------------------------
 MAX_AUTO_OPENS_PER_MIN = 2
@@ -824,6 +915,19 @@ def start_sniper_bot():
                             except Exception as pe:
                                 push_status = f"Push Trigger Error: {pe}"
                                 print(push_status)
+
+                        # 1.5 AUTO-POST TO INSTAGRAM (PRICE HIDDEN, VINTAGE BRANDS ONLY)
+                        try:
+                            post_to_instagram(
+                                title=title,
+                                condition=item.get("condition", "Unknown"),
+                                image_url=image_url,
+                                health_str=health_str,
+                                options_str=options_str,
+                                brand=triggered_brand
+                            )
+                        except Exception as ige:
+                            print(f"IG Trigger Error: {ige}")
 
                         # 2. PUSH TO SUPABASE CLOUD (UPSERT)
                         supabase_url = os.getenv("SUPABASE_URL", "").strip('"').strip("'")
