@@ -346,8 +346,8 @@ def _create_reel_mp4(image_url, out_path):
     if os.path.exists(tmp_jpg):
         os.remove(tmp_jpg)
 
-def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc=""):
-    """Posts selected vintage watch listings to Instagram (Photo + Reel) with price & link hidden."""
+def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc="", extra_images=None):
+    """Posts selected vintage watch listings to Instagram (Carousel/Photo + Reel) with price & link hidden."""
     global _ig_last_post_time, _ig_daily_count, _ig_daily_date
 
     ig_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "").strip().strip('"').strip("'")
@@ -393,13 +393,43 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
 
     posted_any = False
     try:
-        # 1. PHOTO POST
-        c_res = requests.post(
-            f"https://graph.facebook.com/v21.0/{ig_id}/media",
-            data={"image_url": image_url, "caption": caption, "access_token": ig_token},
-            timeout=20
-        )
-        c_data = c_res.json()
+        # 1. CAROUSEL (MULTIPLE PHOTOS) OR SINGLE PHOTO POST
+        all_images = []
+        for u in [image_url] + (extra_images or []):
+            if u and u not in all_images:
+                all_images.append(u)
+            if len(all_images) >= 10:
+                break
+
+        if len(all_images) > 1:
+            child_ids = []
+            for img_u in all_images:
+                cr = requests.post(
+                    f"https://graph.facebook.com/v21.0/{ig_id}/media",
+                    data={"image_url": img_u, "is_carousel_item": "true", "access_token": ig_token},
+                    timeout=20
+                ).json()
+                if cr.get("id"):
+                    child_ids.append(cr["id"])
+            if len(child_ids) > 1:
+                c_data = requests.post(
+                    f"https://graph.facebook.com/v21.0/{ig_id}/media",
+                    data={"media_type": "CAROUSEL", "children": ",".join(child_ids), "caption": caption, "access_token": ig_token},
+                    timeout=20
+                ).json()
+            else:
+                c_data = requests.post(
+                    f"https://graph.facebook.com/v21.0/{ig_id}/media",
+                    data={"image_url": image_url, "caption": caption, "access_token": ig_token},
+                    timeout=20
+                ).json()
+        else:
+            c_data = requests.post(
+                f"https://graph.facebook.com/v21.0/{ig_id}/media",
+                data={"image_url": image_url, "caption": caption, "access_token": ig_token},
+                timeout=20
+            ).json()
+
         if c_data.get("id"):
             p_res = requests.post(
                 f"https://graph.facebook.com/v21.0/{ig_id}/media_publish",
@@ -408,9 +438,9 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
             )
             if p_res.json().get("id"):
                 posted_any = True
-                print(f"📸 IG Photo Posted (@time_square_trading): {clean_title[:45]}")
+                print(f"📸 IG {'Carousel (' + str(len(all_images)) + ' photos)' if len(all_images) > 1 else 'Photo'} Posted (@time_square_trading): {clean_title[:45]}")
         else:
-            print(f"⚠️ IG Photo Container Error: {c_data}")
+            print(f"⚠️ IG Photo/Carousel Container Error: {c_data}")
 
         # 2. REEL POST (5s MP4 generated from watch image)
         render_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ebay-sniper-t2f8.onrender.com").rstrip("/")
@@ -998,6 +1028,7 @@ def start_sniper_bot():
 
                         # 1.5 AUTO-POST TO INSTAGRAM (PRICE HIDDEN, VINTAGE BRANDS ONLY)
                         try:
+                            extra_imgs = [img.get("imageUrl") for img in item.get("additionalImages", []) if img.get("imageUrl")]
                             post_to_instagram(
                                 title=title,
                                 condition=item.get("condition", "Unknown"),
@@ -1005,7 +1036,8 @@ def start_sniper_bot():
                                 health_str=health_str,
                                 options_str=options_str,
                                 brand=triggered_brand,
-                                short_desc=short_desc
+                                short_desc=short_desc,
+                                extra_images=extra_imgs
                             )
                         except Exception as ige:
                             print(f"IG Trigger Error: {ige}")
