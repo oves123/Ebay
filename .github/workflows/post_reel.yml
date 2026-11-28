@@ -1,0 +1,93 @@
+name: Post Instagram Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      images:
+        description: "Comma-separated image URLs"
+        required: true
+      caption:
+        description: "Instagram Reel caption"
+        required: true
+
+jobs:
+  build-and-post-reel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Python dependencies
+        run: pip install requests pillow
+
+      - name: Build 9:16 Reel MP4 and Publish to Instagram
+        env:
+          IG_ID: ${{ secrets.INSTAGRAM_ACCOUNT_ID }}
+          IG_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          IMAGES_RAW: ${{ github.event.inputs.images }}
+          CAPTION: ${{ github.event.inputs.caption }}
+        run: |
+          python - << 'EOF'
+          import os, io, time, subprocess, requests
+          from PIL import Image, ImageFilter
+
+          urls = [u.strip() for u in os.environ["IMAGES_RAW"].split(",") if u.strip()][:8]
+          frames = []
+          for idx, u in enumerate(urls):
+              try:
+                  r = requests.get(u, timeout=15)
+                  r.raise_for_status()
+                  img = Image.open(io.BytesIO(r.content)).convert("RGB")
+                  bg = img.copy()
+                  ratio = max(1080 / bg.width, 1920 / bg.height)
+                  bg = bg.resize((int(bg.width * ratio), int(bg.height * ratio)), Image.Resampling.LANCZOS)
+                  left, top = (bg.width - 1080) // 2, (bg.height - 1920) // 2
+                  bg = bg.crop((left, top, left + 1080, top + 1920)).filter(ImageFilter.GaussianBlur(radius=28))
+                  fg_ratio = min(1080 / img.width, 1600 / img.height)
+                  fg = img.resize((int(img.width * fg_ratio), int(img.height * fg_ratio)), Image.Resampling.LANCZOS)
+                  bg.paste(fg, ((1080 - fg.width) // 2, (1920 - fg.height) // 2))
+                  fp = f"frame_{idx}.jpg"
+                  bg.save(fp, "JPEG", quality=92)
+                  frames.append(fp)
+              except Exception as e:
+                  print("Frame error:", e)
+
+          if not frames:
+              raise SystemExit("No frames built")
+
+          with open("concat.txt", "w") as f:
+              for fp in frames:
+                  f.write(f"file '{fp}'\nduration 2.5\n")
+              f.write(f"file '{frames[-1]}'\n")
+
+          subprocess.run([
+              "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
+              "-vf", "scale=1080:1920,format=yuv420p", "-c:v", "libx264", "-r", "24",
+              "-movflags", "+faststart", "reel.mp4"
+          ], check=True)
+
+          # Upload temporarily to tmpfiles.org so Instagram can fetch the MP4
+          with open("reel.mp4", "rb") as vf:
+              up = requests.post("https://tmpfiles.org/api/v1/upload", files={"file": ("reel.mp4", vf, "video/mp4")}, timeout=30).json()
+          raw_url = up["data"]["url"]
+          video_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
+          print("Temp video URL:", video_url)
+
+          ig_id = os.environ["IG_ID"]
+          ig_token = os.environ["IG_TOKEN"]
+          c = requests.post(
+              f"https://graph.facebook.com/v21.0/{ig_id}/media",
+              data={"media_type": "REELS", "video_url": video_url, "caption": os.environ["CAPTION"], "access_token": ig_token},
+              timeout=30
+          ).json()
+          cid = c.get("id")
+          print("Container:", c)
+          if cid:
+              for _ in range(15):
+                  time.sleep(5)
+                  st = requests.get(f"https://graph.facebook.com/v21.0/{cid}?fields=status_code&access_token={ig_token}", timeout=10).json()
+                  if st.get("status_code") == "FINISHED":
+                      pub = requests.post(f"https://graph.facebook.com/v21.0/{ig_id}/media_publish", data={"creation_id": cid, "access_token": ig_token}, timeout=20).json()
+                      print("Published Reel:", pub)
+                      break
+                  elif st.get("status_code") == "ERROR":
+                      print("Reel processing error:", st)
+                      break
+          EOF

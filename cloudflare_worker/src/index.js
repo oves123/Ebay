@@ -107,6 +107,25 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
       body: new URLSearchParams({ creation_id: creationId, access_token: env.INSTAGRAM_ACCESS_TOKEN })
     });
   }
+
+  // Trigger GitHub Actions to build & post 9:16 Reel MP4
+  if (env.GITHUB_TOKEN) {
+    await fetch("https://api.github.com/repos/oves123/Ebay/actions/workflows/post_reel.yml/dispatches", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${env.GITHUB_TOKEN}`,
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "ebay-sniper-worker"
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          images: allImages.slice(0, 8).join(","),
+          caption
+        }
+      })
+    });
+  }
 }
 
 async function runSniperCycle(env) {
