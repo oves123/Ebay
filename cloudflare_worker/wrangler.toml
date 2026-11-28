@@ -1,0 +1,11 @@
+name = "ebay-sniper-worker"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ebay-sniper-db"
+database_id = "61db5ee4-fba8-4d20-8ef7-d5f0a91554d2"

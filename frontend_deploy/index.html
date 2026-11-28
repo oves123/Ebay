@@ -588,27 +588,19 @@
         async function saveTokenToSupabase(token) {
             try {
                 const deviceInfo = (navigator.userAgent || 'Unknown Device').substring(0, 150);
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/fcm_tokens`, {
+                const res = await fetch(`https://ebay-sniper-worker.oveskhan890.workers.dev/api/fcm-token`, {
                     method: 'POST',
-                    headers: {
-                        'apikey': SUPABASE_KEY,
-                        'Authorization': `Bearer ${SUPABASE_KEY}`,
-                        'Content-Type': 'application/json',
-                        'Prefer': 'resolution=merge-duplicates'
-                    },
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         token: token,
-                        device_info: deviceInfo,
-                        updated_at: new Date().toISOString()
+                        device_info: deviceInfo
                     })
                 });
                 if (res.ok) {
-                    console.log("Token synced to Supabase.");
-                } else {
-                    console.warn("Notice: Table fcm_tokens may not exist in Supabase yet. Result:", await res.text());
+                    console.log("Token synced to Cloudflare D1.");
                 }
             } catch (e) {
-                console.error("Supabase sync error:", e);
+                console.error("Cloudflare D1 sync error:", e);
             }
         }
 
@@ -767,49 +759,25 @@
         }
 
         function buildQueryString(isCount = false) {
-            const table = activeTab === 'live' ? 'live_snipes' : 'deep_sweep_deals';
-            let url = `${SUPABASE_URL}/rest/v1/${table}?`;
-            
-            if (isCount) {
-                url += `select=id`;
-            } else {
-                url += `select=*&order=id.desc&limit=${PAGE_SIZE}&offset=${currentOffset}`;
+            const base = 'https://ebay-sniper-worker.oveskhan890.workers.dev';
+            const params = new URLSearchParams();
+            if (!isCount) {
+                params.set('limit', PAGE_SIZE);
+                params.set('offset', currentOffset);
             }
-            
-            // Append filters for Supabase REST API
-            if (filterSearch) {
-                url += `&title=ilike.*${encodeURIComponent(filterSearch)}*`;
-            }
-            if (filterBrand) {
-                url += `&title=ilike.*${encodeURIComponent(filterBrand)}*`;
-            }
-            if (filterCondition) {
-                url += `&condition=ilike.*${encodeURIComponent(filterCondition)}*`;
-            }
-            if (filterHealth) {
-                url += `&health=ilike.*${encodeURIComponent(filterHealth)}*`;
-            }
-            if (filterGender) {
-                url += `&gender=ilike.*${encodeURIComponent(filterGender)}*`;
-            }
-            
-            return url;
+            if (filterSearch) params.set('search', filterSearch);
+            if (filterBrand) params.set('brand', filterBrand);
+            if (filterCondition) params.set('condition', filterCondition);
+            if (filterHealth) params.set('health', filterHealth);
+            if (filterGender) params.set('gender', filterGender);
+            return `${base}/api/${isCount ? 'count' : 'deals'}?${params.toString()}`;
         }
 
         async function fetchTotalCount() {
             try {
-                const res = await fetch(buildQueryString(true), {
-                    method: 'HEAD',
-                    headers: {
-                        'apikey': SUPABASE_KEY,
-                        'Authorization': `Bearer ${SUPABASE_KEY}`,
-                        'Prefer': 'count=exact'
-                    }
-                });
-                const range = res.headers.get('content-range');
-                if (range) {
-                    return parseInt(range.split('/')[1]);
-                }
+                const res = await fetch(buildQueryString(true));
+                const data = await res.json();
+                return data.total || 0;
             } catch (e) { console.error(e); }
             return 0;
         }
@@ -836,12 +804,7 @@
                     document.getElementById('status').innerText = `${totalCount.toLocaleString()} Deals${filterMsg}`;
                 }
                 
-                const res = await fetch(buildQueryString(false), {
-                    headers: {
-                        'apikey': SUPABASE_KEY,
-                        'Authorization': `Bearer ${SUPABASE_KEY}`
-                    }
-                });
+                const res = await fetch(buildQueryString(false));
                 
                 const data = await res.json();
                 
