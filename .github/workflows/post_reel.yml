@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Install Python dependencies
-        run: pip install requests pillow
+        run: pip install requests pillow imageio-ffmpeg
 
       - name: Build 9:16 Reel MP4 and Publish to Instagram
         env:
@@ -25,7 +25,7 @@ jobs:
           CAPTION: ${{ github.event.inputs.caption }}
         run: |
           python - << 'EOF'
-          import os, io, time, subprocess, requests
+          import os, io, time, subprocess, requests, imageio_ffmpeg
           from PIL import Image, ImageFilter
 
           urls = [u.strip() for u in os.environ["IMAGES_RAW"].split(",") if u.strip()][:8]
@@ -58,7 +58,7 @@ jobs:
               f.write(f"file '{frames[-1]}'\n")
 
           subprocess.run([
-              "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
+              imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
               "-vf", "scale=1080:1920,format=yuv420p", "-c:v", "libx264", "-r", "24",
               "-movflags", "+faststart", "reel.mp4"
           ], check=True)
