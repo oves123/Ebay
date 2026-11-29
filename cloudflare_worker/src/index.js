@@ -142,6 +142,20 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
   const titleLower = title.toLowerCase();
   if (!IG_TARGET_BRANDS.some(b => titleLower.includes(b))) return;
 
+  // Enforce 60-minute cooldown & max 12 posts/day in D1 so Meta never blocks the account
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS ig_state (id INTEGER PRIMARY KEY, last_post_ts INTEGER, daily_date TEXT, daily_count INTEGER)").run();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const state = await env.DB.prepare("SELECT * FROM ig_state WHERE id = 1").first();
+  const lastTs = state?.last_post_ts || 0;
+  const dailyCount = (state?.daily_date === todayStr) ? (state?.daily_count || 0) : 0;
+
+  if (nowSec - lastTs < 3600 || dailyCount >= 12) return;
+
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO ig_state (id, last_post_ts, daily_date, daily_count) VALUES (1, ?, ?, ?)"
+  ).bind(nowSec, todayStr, dailyCount + 1).run();
+
   const cleanTitle = sanitizeIgText(title.replace(/^\[.*?\]\s*/, ""));
   const cleanDesc = sanitizeIgText(shortDesc);
   const lines = [`⌚ ${cleanTitle}`];
