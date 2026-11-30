@@ -75,7 +75,7 @@ async function getFirebaseAccessToken(env) {
   return { token: data.access_token, projectId: sa.project_id };
 }
 
-async function sendMobilePush(env, title, price, url, imageUrl, condition) {
+async function sendMobilePush(env, title, price, url, imageUrl, condition, sellerFeedback, buyingOpts, fullText) {
   try {
     const auth = await getFirebaseAccessToken(env);
     if (!auth || !auth.token) return;
@@ -85,8 +85,18 @@ async function sendMobilePush(env, title, price, url, imageUrl, condition) {
     const itemMatch = url.match(/\/itm\/(?:[^\/]+\/)?(\d{9,14})/) || url.match(/(\d{9,14})/);
     const itemId = itemMatch ? itemMatch[1] : "";
     const pwaLink = `https://ebay-1e4.pages.dev/open.html?item_id=${encodeURIComponent(itemId)}&go=${encodeURIComponent(url)}`;
-    const notifTitle = `⚡ $${Math.round(price)} | ${title.slice(0, 50)}`;
-    const notifBody = `🏷️ ${condition || "Watch"}\n👉 Tap to open eBay and buy now!`;
+
+    const isOmega = fullText.includes("omega");
+    const isRunning = /\b(running|working|keeps time|runs)\b/.test(fullText);
+    const isBroken = /\b(untested|not running|for parts|repair|not working|needs battery|project)\b/.test(fullText);
+    const healthTag = isRunning ? "🟢 RUNNING" : (isBroken ? "🟠 BROKEN/REPAIR" : "⚪ UNKNOWN");
+    const fbTag = `Feedback: ${sellerFeedback ?? 0}`;
+    const optsTag = (buyingOpts || "").replace("FIXED_PRICE", "BIN").replace("AUCTION", "Bid").replace("BEST_OFFER", "Offer") || "BIN";
+
+    const notifTitle = isOmega
+      ? `🚨 OMEGA $${Math.round(price)} | ${title.slice(0, 45)}`
+      : `⚡ $${Math.round(price)} | ${title.slice(0, 50)}`;
+    const notifBody = `${healthTag} | ${fbTag} | ${optsTag}\n🏷️ ${condition || "Watch"}`;
 
     for (const row of results) {
       await fetch(`https://fcm.googleapis.com/v1/projects/${auth.projectId}/messages:send`, {
@@ -229,8 +239,10 @@ async function runSniperCycle(env) {
   const token = await getEbayToken(env);
   if (!token) return { error: "Failed to get eBay token" };
 
+  // Omega Priority: ALWAYS scan Omega (TARGETS[0]) every 1 minute + 1 rotating bucket
   const minute = new Date().getUTCMinutes();
-  const buckets = [TARGETS[minute % TARGETS.length], TARGETS[(minute + 1) % TARGETS.length]];
+  const otherIdx = 1 + (minute % (TARGETS.length - 1));
+  const buckets = [TARGETS[0], TARGETS[otherIdx]];
   let newDeals = 0;
 
   for (const b of buckets) {
@@ -261,18 +273,24 @@ async function runSniperCycle(env) {
 
       const imageUrl = item.image?.imageUrl || "";
       const extraImgs = (item.additionalImages || []).map(i => i.imageUrl).filter(Boolean);
+      const buyingOpts = (item.buyingOptions || []).join(", ");
+      const sellerFeedback = item.seller?.feedbackScore ?? 0;
 
+      // 1. Send Push Notification FIRST for fastest possible alert
+      await sendMobilePush(env, title, price, url, imageUrl, item.condition || "Unknown", sellerFeedback, buyingOpts, fullText);
+
+      // 2. Save to Cloudflare D1
       await env.DB.prepare(
         `INSERT INTO live_snipes (query, region, title, price, time_left, time_listed, gender, buying_options, condition, health, scrap_value, contacts, seller, link, excel_link, image_url)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         b.query, b.market, title, Math.round(price), "New Listing", "Just now",
-        "Unisex", (item.buyingOptions || []).join(", "), item.condition || "Unknown",
+        "Unisex", buyingOpts, item.condition || "Unknown",
         "[⚪ UNKNOWN STATUS]", "N/A", "Cloudflare D1", item.seller?.username || "Unknown",
         url, `=HYPERLINK("${url}", "Open eBay")`, imageUrl
       ).run();
 
-      await sendMobilePush(env, title, price, url, imageUrl, item.condition || "Unknown");
+      // 3. Post to Instagram
       await postToInstagram(env, title, item.condition || "Unknown", imageUrl, item.shortDescription || "", extraImgs);
       newDeals++;
     }
