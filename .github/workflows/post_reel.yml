@@ -80,7 +80,7 @@ jobs:
           cid = c.get("id")
           print("Container:", c)
           if cid:
-              for _ in range(15):
+              for _ in range(30):
                   time.sleep(5)
                   st = requests.get(f"https://graph.facebook.com/v21.0/{cid}?fields=status_code&access_token={ig_token}", timeout=10).json()
                   if st.get("status_code") == "FINISHED":
