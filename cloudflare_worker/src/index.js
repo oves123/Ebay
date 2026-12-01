@@ -19,9 +19,8 @@ const EXCLUDE_WORDS = [
 ];
 
 const IG_TARGET_BRANDS = [
-  "omega", "longines", "zodiac", "hamilton", "bulova", "tissot",
-  "wittnauer", "universal geneve", "mido", "girard-perregaux", "enicar",
-  "rolex", "tudor", "cartier", "patek", "zenith"
+  "omega", "longines", "zodiac", "hamilton", "universal geneve",
+  "girard-perregaux", "rolex", "tudor", "cartier", "patek", "zenith"
 ];
 
 const CORS_HEADERS = {
