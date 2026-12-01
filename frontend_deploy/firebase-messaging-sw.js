@@ -46,8 +46,9 @@ messaging.onBackgroundMessage((payload) => {
       FCM_MSG: payload
     },
     tag: 'ebay-deal-' + (itemId || 'deal'),
-    renotify: false,
-    vibrate: [200, 100, 200, 100, 200]
+    renotify: (title || '').toLowerCase().includes('omega'),
+    requireInteraction: (title || '').toLowerCase().includes('omega'),
+    vibrate: (title || '').toLowerCase().includes('omega') ? [300, 100, 300, 100, 300] : [150]
   };
 
   self.registration.showNotification(title, notificationOptions);
