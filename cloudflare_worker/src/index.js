@@ -171,7 +171,7 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
   if (cleanDesc) lines.push("", cleanDesc.slice(0, 400));
   lines.push("");
   if (condition && condition !== "Unknown") lines.push(`Condition: ${condition}`);
-  lines.push("", "📩 DM for price & details!", "", "#vintagewatch #vintagewatches #swisswatch #watchcollector #horology #timesquaretrading");
+  lines.push("", "💬 Comment 'PRICE' & I'll DM you!", "", "#vintagewatchindia #watchcollectorindia #indianwatchcommunity #vintagewatches #swisswatch #omegavintage #timesquaretrading");
   const caption = lines.join("\n");
 
   const allImages = [imageUrl, ...(extraImages || [])].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 10);
@@ -212,6 +212,21 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ creation_id: creationId, access_token: env.INSTAGRAM_ACCESS_TOKEN })
     });
+  }
+
+  // Also post directly to Facebook Page (Time Square Trading)
+  try {
+    const pagesRes = await fetch(`https://graph.facebook.com/v21.0/me/accounts?fields=id,access_token&access_token=${env.INSTAGRAM_ACCESS_TOKEN}`).then(r => r.json());
+    const page = (pagesRes.data || [])[0];
+    if (page && page.id && page.access_token) {
+      await fetch(`https://graph.facebook.com/v21.0/${page.id}/photos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ url: imageUrl, message: caption, access_token: page.access_token })
+      });
+    }
+  } catch (fbErr) {
+    console.error("FB Page Post Error:", fbErr);
   }
 
   // Trigger GitHub Actions to build & post 9:16 Reel MP4
