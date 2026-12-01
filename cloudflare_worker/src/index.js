@@ -328,7 +328,9 @@ export default {
       const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
       if (url.pathname === "/api/count") {
-        const row = await env.DB.prepare(`SELECT COUNT(*) as total FROM live_snipes ${where}`).bind(...bindings).first();
+        const row = where
+          ? await env.DB.prepare(`SELECT COUNT(*) as total FROM live_snipes ${where}`).bind(...bindings).first()
+          : await env.DB.prepare(`SELECT MAX(id) as total FROM live_snipes`).first();
         return new Response(JSON.stringify({ total: row?.total || 0 }), { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } });
       }
 

@@ -709,7 +709,7 @@
         function setupPolling(enable) {
             if (pollInterval) clearInterval(pollInterval);
             if (enable && activeTab === 'live') {
-                pollInterval = setInterval(() => fetchData(true), 5000);
+                pollInterval = setInterval(() => fetchData(true), 30000);
             }
         }
 
