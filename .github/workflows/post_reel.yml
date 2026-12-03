@@ -63,27 +63,34 @@ jobs:
               "-movflags", "+faststart", "reel.mp4"
           ], check=True)
 
-          # Upload temporarily to catbox.moe (direct raw MP4 CDN URL for Instagram)
-          with open("reel.mp4", "rb") as vf:
-              up = requests.post(
-                  "https://catbox.moe/user/api.php",
-                  data={"reqtype": "fileupload"},
-                  files={"fileToUpload": ("reel.mp4", vf, "video/mp4")},
-                  timeout=45
-              )
-          video_url = up.text.strip()
-          print("Temp video URL:", video_url)
-
+          # Upload reel.mp4 directly to Instagram's own Resumable Upload API (no third-party host!)
           ig_id = os.environ["IG_ID"]
           ig_token = os.environ["IG_TOKEN"]
+          with open("reel.mp4", "rb") as vf:
+              video_bytes = vf.read()
+
           c = requests.post(
               f"https://graph.facebook.com/v21.0/{ig_id}/media",
-              data={"media_type": "REELS", "video_url": video_url, "caption": os.environ["CAPTION"], "access_token": ig_token},
+              data={"media_type": "REELS", "upload_type": "resumable", "caption": os.environ["CAPTION"], "access_token": ig_token},
               timeout=30
           ).json()
           cid = c.get("id")
+          upload_uri = c.get("uri")
           print("Container:", c)
-          if cid:
+
+          if cid and upload_uri:
+              up = requests.post(
+                  upload_uri,
+                  headers={
+                      "Authorization": f"OAuth {ig_token}",
+                      "offset": "0",
+                      "file_size": str(len(video_bytes)),
+                      "Content-Type": "application/octet-stream"
+                  },
+                  data=video_bytes,
+                  timeout=60
+              )
+              print("Direct Upload:", up.status_code, up.text)
               for _ in range(30):
                   time.sleep(5)
                   st = requests.get(f"https://graph.facebook.com/v21.0/{cid}?fields=status_code&access_token={ig_token}", timeout=10).json()
