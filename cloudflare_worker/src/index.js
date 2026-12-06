@@ -174,7 +174,9 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
   lines.push("", "💬 Comment 'PRICE' & I'll DM you!", "", "#vintagewatchindia #watchcollectorindia #indianwatchcommunity #vintagewatches #swisswatch #omegavintage #timesquaretrading");
   const caption = lines.join("\n");
 
-  const allImages = [imageUrl, ...(extraImages || [])].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 10);
+  const toHd = (u) => (u ? u.replace(/\/s-l\d+\./, "/s-l1600.") : "");
+  const allImages = [imageUrl, ...(extraImages || [])].map(toHd).filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 10);
+  const hdMainImage = toHd(imageUrl);
   let creationId = null;
 
   if (allImages.length > 1) {
@@ -201,7 +203,7 @@ async function postToInstagram(env, title, condition, imageUrl, shortDesc, extra
     const single = await fetch(`https://graph.facebook.com/v21.0/${env.INSTAGRAM_ACCOUNT_ID}/media`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ image_url: imageUrl, caption, access_token: env.INSTAGRAM_ACCESS_TOKEN })
+      body: new URLSearchParams({ image_url: hdMainImage, caption, access_token: env.INSTAGRAM_ACCESS_TOKEN })
     }).then(r => r.json());
     creationId = single.id;
   }

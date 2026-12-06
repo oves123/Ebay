@@ -25,10 +25,10 @@ jobs:
           CAPTION: ${{ github.event.inputs.caption }}
         run: |
           python - << 'EOF'
-          import os, io, time, subprocess, requests, imageio_ffmpeg
+          import os, io, re, time, subprocess, requests, imageio_ffmpeg
           from PIL import Image, ImageFilter
 
-          urls = [u.strip() for u in os.environ["IMAGES_RAW"].split(",") if u.strip()][:8]
+          urls = [re.sub(r'/s-l\d+\.', '/s-l1600.', u.strip()) for u in os.environ["IMAGES_RAW"].split(",") if u.strip()][:8]
           frames = []
           for idx, u in enumerate(urls):
               try:
@@ -59,8 +59,9 @@ jobs:
 
           subprocess.run([
               imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
-              "-vf", "scale=1080:1920,format=yuv420p", "-c:v", "libx264", "-r", "24",
-              "-movflags", "+faststart", "reel.mp4"
+              "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+              "-vf", "scale=1080:1920,format=yuv420p", "-c:v", "libx264", "-crf", "18", "-r", "24",
+              "-c:a", "aac", "-shortest", "-movflags", "+faststart", "reel.mp4"
           ], check=True)
 
           # Upload reel.mp4 directly to Instagram's own Resumable Upload API (no third-party host!)
