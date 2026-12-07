@@ -19,8 +19,9 @@ const EXCLUDE_WORDS = [
 ];
 
 const IG_TARGET_BRANDS = [
-  "omega", "longines", "zodiac", "hamilton", "universal geneve",
-  "girard-perregaux", "rolex", "tudor", "cartier", "patek", "zenith"
+  "omega", "zodiac", "bulova", "wittnauer", "longines", "hamilton",
+  "universal geneve", "girard-perregaux", "tissot", "mido", "enicar",
+  "rolex", "tudor", "cartier", "patek", "zenith"
 ];
 
 const CORS_HEADERS = {
@@ -149,6 +150,11 @@ async function getEbayToken(env) {
 async function postToInstagram(env, title, condition, imageUrl, shortDesc, extraImages) {
   if (!env.INSTAGRAM_ACCOUNT_ID || !env.INSTAGRAM_ACCESS_TOKEN || !imageUrl) return;
   const titleLower = title.toLowerCase();
+  const combinedLower = `${titleLower} ${(shortDesc || "").toLowerCase()}`;
+
+  // Skip lots/bundles and women's/ladies watches — only Men's/Unisex single vintage watches
+  if (/\b(lot|lots|bundle|bulk|wholesale|junk drawer)\b/.test(combinedLower)) return;
+  if (/\b(women|womens|women's|ladies|lady|ladys|female|girl|girls)\b/.test(combinedLower)) return;
   if (!IG_TARGET_BRANDS.some(b => titleLower.includes(b))) return;
 
   // Enforce 60-minute cooldown & max 12 posts/day in D1 so Meta never blocks the account

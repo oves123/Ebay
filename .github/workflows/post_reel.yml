@@ -57,11 +57,22 @@ jobs:
                   f.write(f"file '{fp}'\nduration 2.5\n")
               f.write(f"file '{frames[-1]}'\n")
 
+          # Download a royalty-free background beat (fallback to warm ambient synth if offline)
+          audio_args = ["-f", "lavfi", "-i", "aevalsrc=0.12*sin(2*PI*220*t)+0.08*sin(2*PI*277.18*t)+0.08*sin(2*PI*329.63*t):s=44100"]
+          try:
+              ar = requests.get("https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3", timeout=15)
+              if ar.ok and len(ar.content) > 10000:
+                  with open("bg.mp3", "wb") as af:
+                      af.write(ar.content)
+                  audio_args = ["-stream_loop", "-1", "-i", "bg.mp3"]
+          except Exception:
+              pass
+
           subprocess.run([
               imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
-              "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+              *audio_args,
               "-vf", "scale=1080:1920,format=yuv420p", "-c:v", "libx264", "-crf", "18", "-r", "24",
-              "-c:a", "aac", "-shortest", "-movflags", "+faststart", "reel.mp4"
+              "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", "reel.mp4"
           ], check=True)
 
           # Upload reel.mp4 directly to Instagram's own Resumable Upload API (no third-party host!)
