@@ -322,7 +322,13 @@ async function runSniperCycle(env) {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runSniperCycle(env));
+    ctx.waitUntil((async () => {
+      await runSniperCycle(env);
+      const now = new Date();
+      if (now.getUTCHours() === 0 && now.getUTCMinutes() === 0) {
+        await env.DB.prepare("DELETE FROM live_snipes WHERE created_at < datetime('now', '-30 days')").run();
+      }
+    })());
   },
 
   async fetch(request, env, ctx) {
