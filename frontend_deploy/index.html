@@ -929,6 +929,23 @@
 
                 const timeFound = item.created_at ? new Date(item.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'}) : '-';
 
+                function getEstMarket(title) {
+                    const t = (title || '').toLowerCase();
+                    if (t.includes('speedmaster')) return '$1,800 – $3,500+';
+                    if (t.includes('seamaster') || t.includes('constellation')) return '$750 – $1,600';
+                    if (t.includes('omega')) return '$550 – $1,200';
+                    if (t.includes('rolex') || t.includes('tudor') || t.includes('cartier')) return '$1,500 – $4,000+';
+                    if (t.includes('universal geneve')) return '$800 – $2,200';
+                    if (t.includes('longines')) return '$400 – $1,100';
+                    if (t.includes('zodiac') || t.includes('girard')) return '$350 – $950';
+                    if (t.includes('hamilton') || t.includes('wittnauer')) return '$250 – $650';
+                    if (t.includes('bulova') || t.includes('tissot') || t.includes('mido')) return '$200 – $550';
+                    if (t.includes('seiko')) return '$180 – $500';
+                    return null;
+                }
+                const estMarket = getEstMarket(item.title);
+                const googleSearchUrl = 'https://www.google.com/search?q=' + encodeURIComponent((item.title || '').replace(/\[.*?\]\s*/g, '') + ' price');
+
                 card.innerHTML = `
                     <img src="${item.image_url ? escapeHTML(item.image_url) : 'https://via.placeholder.com/400x300?text=No+Image'}" alt="Watch" class="card-img" onerror="this.src='https://via.placeholder.com/400x300?text=No+Image'">
                     <div class="card-body">
@@ -938,6 +955,7 @@
                             
                             <div class="price-row">
                                 <span class="price">$${escapeHTML(item.price)}</span>
+                                ${estMarket ? `<span class="badge badge-gold" style="margin-left:8px;">📊 Est. Market: ${estMarket}</span>` : ''}
                             </div>
                         </div>
                         
@@ -962,6 +980,7 @@
                     </div>
                     <div class="card-actions">
                         <a href="${escapeHTML(item.link)}" target="_blank" class="btn btn-primary">Open eBay</a>
+                        <a href="${googleSearchUrl}" target="_blank" class="btn btn-outline">📊 Google Price</a>
                         <button class="btn btn-outline" onclick="navigator.clipboard.writeText('${escapeHTML(item.link)}')">Copy Link</button>
                     </div>
                 `;
