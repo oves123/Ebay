@@ -101,10 +101,9 @@ class EbayBrowseClient:
         filter: str | None = None,  # noqa: A002
         category_ids: str | None = None,
         marketplace: str = "EBAY_US",
-        offset: int = 0,
     ) -> dict[str, Any]:
         """Search for items via Browse API item_summary/search."""
-        params: dict[str, Any] = {"q": query, "limit": limit, "offset": offset}
+        params: dict[str, Any] = {"q": query, "limit": limit}
         if sort:
             params["sort"] = sort
         if filter:

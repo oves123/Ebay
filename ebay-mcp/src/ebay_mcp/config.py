@@ -42,47 +42,7 @@ class EbayConfig:
 
 def load_config() -> EbayConfig:
     """Return an EbayConfig, merging env vars over the TOML file."""
-    # Try environment-based config first (alternative to TOML)
-    env_json = os.environ.get("EBAY_SERVICE_ACCOUNT_JSON")
-    if env_json:
-        import json as _json
-        clean_env = env_json.strip()
-        if (clean_env.startswith("'") and clean_env.endswith("'")) or (clean_env.startswith('"') and clean_env.endswith('"')):
-            clean_env = clean_env[1:-1]
-        env_data = _json.loads(clean_env)
-        # Validate required fields
-        env = env_data.get("env", "production").lower()
-        if env not in ("production", "sandbox"):
-            raise ValueError(f"EBAY_SERVICE_ACCOUNT_JSON.env must be 'production' or 'sandbox', got {env!r}")
-        # Determine API base from env
-        if env == "production":
-            api_base = "https://api.ebay.com"
-            app_id = env_data.get("app_id", "")
-            cert_id = env_data.get("cert_id", "")
-        else:
-            api_base = "https://api.sandbox.ebay.com"
-            app_id = env_data.get("app_id", "")
-            cert_id = env_data.get("cert_id", "")
-
-        dev_id = env_data.get("dev_id") or os.environ.get("EBAY_DEV_ID")
-
-        if not app_id:
-            raise ValueError("Missing app_id in EBAY_SERVICE_ACCOUNT_JSON")
-        if not cert_id:
-            raise ValueError("Missing cert_id in EBAY_SERVICE_ACCOUNT_JSON")
-
-        token_url = f"{api_base}/identity/v1/oauth2/token"
-
-        return EbayConfig(
-            env=env,
-            app_id=app_id,
-            cert_id=cert_id,
-            dev_id=dev_id,
-            api_base=api_base,
-            token_url=token_url,
-        )
-
-    # Read TOML if it exists (fallback)
+    # Read TOML if it exists
     toml_data: dict[str, Any] = {}
     if _TOML_PATH.exists():
         with _TOML_PATH.open("rb") as f:

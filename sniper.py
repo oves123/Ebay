@@ -318,6 +318,35 @@ def _sanitize_ig_text(text):
     cleaned = re.sub(r'\bUSD\s*\d[\d,]*(?:\.\d{1,2})?', '', cleaned, flags=re.IGNORECASE)
     return re.sub(r'\s{2,}', ' ', cleaned).strip()
 
+def _generate_engaging_caption(title, condition, short_desc):
+    """Generates a story-driven, non-technical caption for Instagram."""
+    clean_title = _sanitize_ig_text(re.sub(r'^\[.*?\]\s*', '', title).strip())
+
+    # Simple templates for engagement
+    templates = [
+        f"The {clean_title} is an absolute icon. We found this one at a price you don't see anymore. Comment 'WATCH' to claim this before someone else does.",
+        f"Vintage watch lovers, check this {clean_title}. A true classic for the collection. Comment 'WATCH' to claim.",
+        f"Searching for that perfect vintage piece? This {clean_title} just landed. Don't wait on this one. Comment 'WATCH' to get the details.",
+        f"Nothing beats the look of a vintage {clean_title}. Very rare to find in this condition. Comment 'WATCH' to claim it before it's gone!"
+    ]
+
+    import random
+    selected = random.choice(templates)
+
+    # High-Discovery SEO Block
+    seo_keywords = [
+        "#vintagewatchindia #watchcollectorindia #indianwatchcommunity #vintagewatches #swisswatch #omegavintage #timesquaretrading",
+        "#vintagestyle #giftforhim #luxurywatch #watchinvesting #horology #rarewatch #watchoftheday #classictimepiece"
+    ]
+
+    caption_lines = [selected]
+    caption_lines.append("")
+    if condition and condition != "Unknown":
+        caption_lines.append(f"Condition: {condition}")
+    caption_lines.append("")
+    caption_lines.append(random.choice(seo_keywords))
+    return "\n".join(caption_lines)
+
 def _create_reel_mp4(image_urls, out_path):
     """Downloads watch images and creates a full-screen 9:16 (1080x1920) slideshow MP4 for Instagram Reels."""
     import subprocess
@@ -365,17 +394,34 @@ def _create_reel_mp4(image_urls, out_path):
             cf.write("duration 2.5\n")
         cf.write(f"file '{frame_paths[-1]}'\n")
 
+    # Download royalty-free background beat or fallback to synthetic ambient chord
+    audio_args = ["-f", "lavfi", "-i", "aevalsrc=0.12*sin(2*PI*220*t)+0.08*sin(2*PI*277.18*t)+0.08*sin(2*PI*329.63*t):s=44100"]
+    bg_audio_path = out_path.replace(".mp4", "_bg.mp3")
+    try:
+        ar = requests.get("https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3", timeout=12)
+        if ar.ok and len(ar.content) > 10000:
+            with open(bg_audio_path, "wb") as af:
+                af.write(ar.content)
+            audio_args = ["-stream_loop", "-1", "-i", bg_audio_path]
+    except Exception:
+        pass
+
     cmd = [
         ffmpeg_exe, "-y", "-f", "concat", "-safe", "0", "-i", concat_file,
+        *audio_args,
         "-vf", "scale=1080:1920,format=yuv420p",
-        "-c:v", "libx264", "-r", "24", "-movflags", "+faststart", out_path
+        "-c:v", "libx264", "-crf", "18", "-r", "24",
+        "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", out_path
     ]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+    if os.path.exists(bg_audio_path):
+        os.remove(bg_audio_path)
     for fp in frame_paths + [concat_file]:
         if os.path.exists(fp):
             os.remove(fp)
 
-def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc="", extra_images=None):
+def post_to_instagram(title, condition, image_url, health_str="", options_str="", brand="", short_desc="", extra_images=None, item_url=""):
     """Posts selected vintage watch listings to Instagram (Carousel/Photo + Reel) with price & link hidden."""
     global _ig_last_post_time, _ig_daily_count, _ig_daily_date
 
@@ -383,6 +429,20 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
     ig_token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip().strip('"').strip("'")
     if not ig_id or not ig_token or not image_url:
         return "Skipped (no IG config or image)"
+
+    # Check Supabase/D1 to see if this deal was already posted (prevents double-posting with Cloudflare worker)
+    supabase_url = os.getenv("SUPABASE_URL", "").strip('"').strip("'")
+    supabase_key = os.getenv("SUPABASE_KEY", "").strip('"').strip("'")
+    if supabase_url and supabase_key and item_url:
+        try:
+            h = {"apikey": supabase_key, "Authorization": f"Bearer {supabase_key}"}
+            clean_link = item_url.split("?")[0]
+            r = requests.get(f"{supabase_url}/rest/v1/live_snipes?link=eq.{urllib.parse.quote(clean_link, safe='')}&select=id", headers=h, timeout=5)
+            if r.status_code == 200 and r.json():
+                # Already logged in database by worker/another thread
+                return "Skipped (already posted / logged in cloud)"
+        except Exception as check_err:
+            print(f"Cloud post check notice: {check_err}")
 
     # Only post vintage/collector brands
     brand_lower = (brand or "").lower()
@@ -403,22 +463,7 @@ def post_to_instagram(title, condition, image_url, health_str="", options_str=""
     if now - _ig_last_post_time < IG_COOLDOWN_SECONDS:
         return "Skipped (IG cooldown active)"
 
-    clean_title = _sanitize_ig_text(re.sub(r'^\[.*?\]\s*', '', title).strip())
-    clean_desc = _sanitize_ig_text(short_desc)
-    clean_health = re.sub(r'\033\[[0-9;]*m', '', health_str or '').strip()
-
-    caption_lines = [f"⌚ {clean_title}"]
-    if clean_desc:
-        caption_lines.append("")
-        caption_lines.append(clean_desc[:400])
-    caption_lines.append("")
-    if condition and condition != "Unknown":
-        caption_lines.append(f"Condition: {condition}")
-    caption_lines.append("")
-    caption_lines.append("📩 DM for price & details!")
-    caption_lines.append("")
-    caption_lines.append("#vintagewatch #vintagewatches #swisswatch #watchcollector #horology #timesquaretrading")
-    caption = "\n".join(caption_lines)
+    caption = _generate_engaging_caption(title, condition, short_desc)
 
     posted_any = False
     try:
@@ -754,6 +799,22 @@ def check_seller_safety(seller):
         return f"\033[93m [LOW FEEDBACK: {score}] \033[0m"
     return f" (Feedback: {score})"
 
+# --- Bot Metrics for Health Dashboard ---
+bot_metrics: dict[str, Any] = {
+    "last_scan_ts": 0.0,
+    "items_found_today": 0,
+    "daily_date": "",
+    "error_log": [],
+    "last_found_item": None,
+    "status": "Starting"
+}
+
+def log_bot_error(msg):
+    global bot_metrics
+    ts = datetime.now().strftime("%H:%M:%S")
+    bot_metrics["error_log"].insert(0, f"[{ts}] {msg}")
+    bot_metrics["error_log"] = bot_metrics["error_log"][:20] # Keep last 20
+
 def get_smart_delay():
     """Priority fast-lane delays. Omega scanned 3x per cycle.
     7 entries per cycle. Budget math:
@@ -833,6 +894,15 @@ def start_sniper_bot():
     while True:
         for query, market, is_lot_bucket in TARGETS:
             try:
+                bot_metrics["last_scan_ts"] = time.time()
+                bot_metrics["status"] = "Scanning"
+
+                # Reset daily counter at midnight UTC
+                today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                if bot_metrics["daily_date"] != today_str:
+                    bot_metrics["daily_date"] = today_str
+                    bot_metrics["items_found_today"] = 0
+
                 # Prevent Memory Leak: Cap seen_items at 50,000
                 if len(seen_items) > 50000:
                     seen_items.clear()
@@ -879,9 +949,20 @@ def start_sniper_bot():
                     # Combine title and description for Deep-Scan logic
                     full_text = f"{title_lower} {short_desc.lower()}"
                     
-                    # 1. The Accessory Nuke
+                    # 1. The Accessory Nuke (Expanded to be much more aggressive)
                     if any(re.search(r'\b' + re.escape(junk) + r'\b', full_text) for junk in EXCLUDE_KEYWORDS):
                         continue
+
+                    # Absolute "Part Only" Detection (Checking title specifically)
+                    part_identifiers = [
+                        "dial only", "movement only", "case only", "bezel insert", "bezel only",
+                        "watch dial", "watch movement", "watch case", "dial & crown",
+                        "parts for", "not working", "for parts", "repair", "spares"
+                    ]
+                    if any(re.search(r'\b' + p + r'\b', title_lower) for p in part_identifiers):
+                         # If it's a part, skip it unless it explicitly mentions "watch" in a way that suggests a complete unit
+                         if not re.search(r'\bcomplete watch\b', title_lower):
+                             continue
 
                     # 1.5 The Lonely Accessory Rule (ABSOLUTE)
                     lonely_parts = ["box", "movement", "movements", "dial", "dials", "case", "cases", "bracelet", "bracelets", "strap", "straps", "band", "bands", "parts", "part", "staff", "staffs", "belt", "belts", "cover", "covers", "hand", "hands", "balance", "caliber", "cal", "pusher", "pushers", "insert", "inserts", "bezel", "bezels", "crown", "crowns", "rotor", "weight", "barrel", "wheels", "gears", "pinions", "springs", "stems", "crystals", "clasps", "buckles", "links", "drawer", "drawers"]
@@ -1003,6 +1084,10 @@ def start_sniper_bot():
                             except:
                                 pass
                         
+                        # Record metrics
+                        bot_metrics["items_found_today"] += 1
+                        bot_metrics["last_found_item"] = {"title": title, "price": int(price_usd), "url": url}
+
                         snipe_data = {
                             "Query": query,
                             "Region": market,
@@ -1066,7 +1151,8 @@ def start_sniper_bot():
                                 options_str=options_str,
                                 brand=triggered_brand,
                                 short_desc=short_desc,
-                                extra_images=extra_imgs
+                                extra_images=extra_imgs,
+                                item_url=url
                             )
                         except Exception as ige:
                             print(f"IG Trigger Error: {ige}")
@@ -1112,9 +1198,11 @@ def start_sniper_bot():
                                 print(f"\033[91mCloud Sync Error: {res.text}\033[0m")
                                 
                     except Exception as e:
+                        log_bot_error(f"Export Error: {e}")
                         print(f"Export Error: {e}")
-                        
+
             except Exception as e:
+                log_bot_error(f"API Error ({market}): {e}")
                 print(f"API Error on bucket '{query[:40]}...' ({market}): {e}")
 
             time.sleep(get_smart_delay())

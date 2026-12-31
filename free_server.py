@@ -11,6 +11,17 @@ app = FastAPI()
 def read_root():
     return {"status": "Active", "message": "Ebay Sniper Bot is Running 24/7!"}
 
+@app.get("/reel/{filename}")
+def serve_reel_video(filename: str):
+    """Serves temporary generated Reel MP4 files for Instagram Graph API."""
+    from fastapi.responses import FileResponse
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join("/tmp" if os.name != "nt" else os.getcwd(), safe_name)
+    if os.path.exists(file_path):
+        return FileResponse(file_path, media_type="video/mp4")
+    return {"error": "Not found"}
+
+
 @app.get("/ping")
 def ping():
     return "pong"
@@ -26,6 +37,10 @@ def debug_firebase():
         "firebase_initialized": status,
         "registered_tokens_count": len(tokens)
     }
+
+@app.get("/status")
+def get_status():
+    return sniper.bot_metrics
 
 @app.get("/test-push")
 def test_push_endpoint():
